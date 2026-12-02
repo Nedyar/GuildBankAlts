@@ -148,10 +148,9 @@ env.GuildBankAltsGuildTab._scripts.OnClick(env.GuildBankAltsGuildTab)
 local page = env.GuildBankAltsGuildPanel
 local bankView = page.Bank
 local menu = bankView.Dropdown._menu
-H.check(#menu == 2 and menu[1].text == "Bank Holder" and menu[2].text == "Guild vault", "the guild vault, after the bank characters")
-H.eq(bankView.Dropdown._text, "Bank Holder", "a bank character shown first")
-menu[2].setSelected(menu[2].data)
-H.eq(bob.ns.BankView.SelectedBank(), bob.ns.BankView.VAULT, "the guild vault chosen")
+H.check(#menu == 2 and menu[1].text == "Guild vault" and menu[2].text == "Bank Holder", "the guild vault first, then the bank characters")
+H.eq(bankView.Dropdown._text, "Guild vault", "shown first, our rank seeing some of its tabs")
+H.eq(bob.ns.BankView.SelectedBank(), bob.ns.BankView.VAULT, "(the guild vault shown)")
 H.check(bankView.layout.rows == 7 and bankView.layout.columns == 7, "a tab's 98 slots, laid out as the game's")
 local function TabButtons()
     local list = {}
@@ -201,18 +200,21 @@ H.check(not tabs[1].entry.dim and tabs[2].entry.dim and tabs[2].Icon:GetAlpha() 
 bankView.Search:SetText("")
 bankView.Search._scripts.OnTextChanged(bankView.Search)
 menu = bankView.Dropdown._menu
-menu[1].setSelected(menu[1].data)
+menu[2].setSelected(menu[2].data)
 H.check(page.Hint:GetText():find("Right-click an item to request it.", 1, true) == 1 and page.Send:IsEnabled(),
-    "a bank character again: its hint and mail")
--- A rank that may view no tab, or not known yet: why nothing shows, over
--- the slots' black background (a frame's children draw over all of its own
--- regions: on the view, the slots' frame hid it).
+    "a bank character chosen: its hint and mail")
+-- A rank that may view no tab, or not known yet: a bank character shown
+-- first; the guild vault, chosen, tells why nothing shows, over the slots'
+-- black background (a frame's children draw over all of its own regions: on
+-- the view, the slots' frame hid it).
 local function EmptyText(client)
     local clientEnv = client.env
     clientEnv.GuildBankAltsGuildTab._scripts.OnClick(clientEnv.GuildBankAltsGuildTab)
     local subtab = clientEnv.GuildBankAltsGuildPanel.Bank
     local entries = subtab.Dropdown._menu
-    entries[#entries].setSelected(entries[#entries].data)
+    H.check(entries[1].text == "Guild vault" and subtab.Dropdown._text == "Bank Holder",
+        client.name .. ": the guild vault first, a bank character shown")
+    entries[1].setSelected(entries[1].data)
     return subtab.Empty:IsShown() and subtab.Empty._parent == subtab.Items and subtab.Empty:GetText()
 end
 H.eq(EmptyText(rookie), "Your rank may not see any of the guild vault's tabs.", "a rank that may view no tab is told so")

@@ -140,11 +140,11 @@ function BankView.TabName(tab)
     return tab.name ~= "" and tab.name or ("#" .. tab.index)
 end
 
--- The guild's bank characters we may see something of, by name: { { guid,
--- name, record, bank, items, money }... }, record and bank being nil for one
--- that has not shared what it holds, items and money whether our rank may
--- see them (Ranks.CanSee); then the guild vault, once a member read it.
--- Also how many bank characters the guild has.
+-- The guild vault first, once a member read it; then the guild's bank
+-- characters we may see something of, by name: { { guid, name, record,
+-- bank, items, money }... }, record and bank being nil for one that has not
+-- shared what it holds, items and money whether our rank may see them
+-- (Ranks.CanSee). Also how many bank characters the guild has.
 function BankView.Banks(guild)
     local list, all = {}, 0
     local Ranks = ns.Ranks
@@ -170,7 +170,10 @@ function BankView.Banks(guild)
         end
         return a.guid < b.guid
     end)
-    list[#list + 1] = VaultEntry(guild)
+    local vault = VaultEntry(guild)
+    if vault then
+        table.insert(list, 1, vault)
+    end
     return list, all
 end
 
@@ -702,14 +705,16 @@ local function SetupDropdown(dropdown, root)
 end
 
 -- The bank character to show: the one chosen, if what it holds is known;
--- else the first whose is; else the one chosen, or the first.
+-- else the first that has something to show (the guild vault, if we may see
+-- any of its tabs); else the one chosen, or the first.
 local function Shown(banks)
     local chosen, known
     for _, entry in ipairs(banks) do
         if entry.guid == selectedBank then
             chosen = entry
         end
-        if entry.bank and not known then
+        local contents = entry.bank ~= nil and not (entry.vault and #entry.vault.tabs == 0)
+        if contents and not known then
             known = entry
         end
     end

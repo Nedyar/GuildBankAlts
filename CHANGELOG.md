@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 - The guild vault first
+
+- **The guild vault is the first entry of the Bank subtab's dropdown**, before the bank characters. Until you choose one, the subtab shows it if your rank may see any of its tabs; else the first bank character.
+
 ## 0.5.0 - The guild vault in the Bank subtab
 
 - **The guild vault, the game's own guild bank, in the Bank subtab**: one more entry in the dropdown, after the bank characters, once a member has opened a guild vault with the addon. Its tabs go where a bank character's bags go; clicking one shows its 98 slots, laid out as the game's. Pointing at an item shows it, with how many the tabs you see hold of it. Its items are not requested: they are taken at a guild vault, as the game lets each rank (the hint under the subtab says so, and Send items is off). A search dims the tabs with nothing that matches; the clock tells when each tab was last seen.

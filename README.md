@@ -41,8 +41,9 @@ window, and asks them for items.
   open the button waits a few minutes for you to open one (with your
   Interact key, or a right-click on it).
 - **The guild vault.** The game's own guild bank is in the Bank subtab too,
-  as **Guild vault** in the dropdown, after the bank characters, once a
-  member has opened a guild vault with the addon. Its tabs go where a bank
+  as **Guild vault**, the dropdown's first entry, once a member has opened
+  a guild vault with the addon (until you choose another, the subtab shows
+  it if your rank may see any of its tabs). Its tabs go where a bank
   character's bags go; click one to see its 98 slots, laid out as the
   game's. A search dims the tabs with nothing that matches, and the clock
   tells when each tab was last seen. Its items are not requested: they are
