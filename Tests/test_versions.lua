@@ -3,7 +3,7 @@ local H = ...
 -- Members on the last release and members on this version share one guild:
 -- both must keep talking, whoever holds the bank character. The release is
 -- taken from its git tag (H.Release); it runs on this LibGuildSync.
-local RELEASE = "v0.4.2"
+local RELEASE = "v0.4.3"
 
 H.section("Versions: against " .. RELEASE)
 local old = H.Release(RELEASE)
@@ -195,3 +195,46 @@ H.check(kept ~= nil and kept.t == masterTime and kept.cf ~= nil
     and not newMember.ns.Ranks.Can(newMember.guid, Ranks.MAKE),
     "a member on this version gets the newer record through a member on " .. RELEASE .. ", keeping the options it knew")
 Errors(world, "options across versions")
+
+-- The guild vault (since 0.5.0), read into the reader's record: a member on
+-- the release keeps taking that record and passing it on, without the read
+-- (before 0.5.0); a member on this version keeps the read it knew.
+world = H.NewWorld({ seed = 53, senderFormat = "short", strictWhispers = true })
+local reader = world:NewClient("Vault Reader", { rank = "Miembro", rankIndex = 3 })
+oldMember = world:NewClient("Old Member", { rank = "Miembro", rankIndex = 3, addons = OLD })
+newMember = world:NewClient("New Member", { rank = "Miembro", rankIndex = 3 })
+local tab = world:VaultTab("Materials")
+world:VaultSlot(tab, 1, 2589, 20)
+for _, client in ipairs({ reader, oldMember, newMember }) do
+    world:Login(client)
+end
+world:RunFor(60)
+world:OpenGuildBank(reader, 100)
+world:RunFor(10)
+world:CloseGuildBank(reader)
+world:RunFor(200)
+local function VaultTabs(client)
+    local view = client.ns.Vault and client.ns.Vault.View(client.ns.Data.CurrentGuild(false))
+    return view and #view.tabs or 0
+end
+H.eq(VaultTabs(newMember), 1, "a member on this version sees the vault a member read")
+local readerTime = reader.ns.Data.GetOwnRecord(false).t
+local copy = oldMember.ns.Data.GetGuild("Test Guild").members[reader.guid]
+H.check(copy ~= nil and copy.t == readerTime, "a member on " .. RELEASE .. " keeps taking the reader's record")
+-- The reader's record changes while the member on this version is away,
+-- and the reader logs out: the member back gets it from the member on the
+-- release, without the read.
+world:Logout(newMember)
+world:RunFor(30)
+reader.ns.Data.TouchOwn(reader.ns.Data.GetOwnRecord(false))
+world:RunFor(200)
+readerTime = reader.ns.Data.GetOwnRecord(false).t
+H.check(oldMember.ns.Data.GetGuild("Test Guild").members[reader.guid].t == readerTime, "(the member on " .. RELEASE .. " has it)")
+world:Logout(reader)
+world:RunFor(30)
+world:Login(newMember)
+world:RunFor(300)
+kept = newMember.ns.Data.GetGuild("Test Guild").members[reader.guid]
+H.check(kept ~= nil and kept.t == readerTime and kept.gv ~= nil and VaultTabs(newMember) == 1,
+    "a member on this version gets the newer record through a member on " .. RELEASE .. ", keeping the vault read it knew")
+Errors(world, "the guild vault across versions")

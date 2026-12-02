@@ -206,6 +206,46 @@ local function CleanOptions(options, newest)
     return clean
 end
 
+-- The guild vault (see Vault.lua) -------------------------------------------------
+
+-- A tab's slots: { [slot] = { i, n, s } }, or nil when unusable.
+local function CleanVaultSlots(slots)
+    if type(slots) ~= "table" then
+        return nil
+    end
+    local clean = {}
+    for slot, item in pairs(slots) do
+        if not IsID(slot) or slot > LIMITS.vaultSlots or type(item) ~= "table" or not IsID(item.i)
+            or not IsCount(item.n, 1000000) or item.n == 0 or (item.s ~= nil and not IsItemString(item.s)) then
+            return nil
+        end
+        clean[slot] = { i = item.i, n = item.n, s = item.s }
+    end
+    return clean
+end
+
+local function CleanVault(vault, newest)
+    if type(vault) ~= "table" or not IsTime(vault.rt) or vault.rt > newest or (vault.rk ~= nil and not IsRankName(vault.rk))
+        or not IsCount(vault.vw or 0, 2 ^ LIMITS.tabs - 1) or not IsCount(vault.nt or 0, LIMITS.tabs) or type(vault.tb) ~= "table" then
+        return nil
+    end
+    local clean = { rt = vault.rt, rk = vault.rk, vw = vault.vw or 0, nt = vault.nt or 0, tb = {} }
+    for index, tab in pairs(vault.tb) do
+        if not IsID(index) or index > LIMITS.tabs or type(tab) ~= "table" or not IsTime(tab.t) or tab.t > vault.rt
+            or not IsCount(tab.ic or 0, 2 ^ 32) then
+            return nil
+        end
+        -- A tab may have no name (the game then shows none).
+        local name = (tab.n == nil or tab.n == "") and "" or Data.CleanName(tab.n, LIMITS.text)
+        local slots = CleanVaultSlots(tab.s or {})
+        if not name or not slots then
+            return nil
+        end
+        clean.tb[index] = { t = tab.t, n = name, ic = tab.ic or 0, s = slots }
+    end
+    return clean
+end
+
 -- Logs (see Log.lua) ------------------------------------------------------------
 
 -- A name in a log: who items or money came from or went to, or a tab of the
@@ -309,7 +349,7 @@ function Data.CleanRecord(record, now)
         return nil
     end
     for field, cleaner in pairs({ bk = CleanBank, rq = CleanRequests, ra = CleanAnswers, gb = CleanGuildMoney,
-            lg = CleanLog, gl = CleanGuildLog, ac = CleanAccepted, cf = CleanOptions }) do
+            lg = CleanLog, gl = CleanGuildLog, ac = CleanAccepted, cf = CleanOptions, gv = CleanVault }) do
         if record[field] ~= nil then
             clean[field] = cleaner(record[field], clean.t)
             if not clean[field] then
@@ -323,9 +363,9 @@ end
 -- Comparing and merging --------------------------------------------------------
 
 -- The parts of a record a copy may lack: one point each. Not the accepted
--- requests (ac) nor the guild's options (cf): members on older versions
--- cannot keep them, so copies of the same time would never count alike and
--- be sent back and forth.
+-- requests (ac), the guild's options (cf) nor what the member saw in the
+-- guild vault (gv): members on older versions cannot keep them, so copies
+-- of the same time would never count alike and be sent back and forth.
 local PARTS = { "bk", "gb", "rq", "ra", "lg", "gl" }
 
 -- How complete a record is: how many of its parts are known.
@@ -341,16 +381,16 @@ function Data.Stats(record)
     return parts
 end
 
--- The copy kept of a member takes the requests, answers, logs and accepted
--- requests only the other copy knows: the owner lost its data and has not
--- seen the guild's copy yet, or (accepted requests) the copy came through a
--- member on an older version, which drops them. And the guild's options,
--- if the other copy's are newer (set later, by their own time): a copy
--- through a member on an older version has none. Returns true if it took
--- any.
+-- The copy kept of a member takes the requests, answers, logs, accepted
+-- requests and guild vault read only the other copy knows: the owner lost
+-- its data and has not seen the guild's copy yet, or (accepted requests,
+-- the vault) the copy came through a member on an older version, which
+-- drops them. And the guild's options, if the other copy's are newer (set
+-- later, by their own time): a copy through a member on an older version
+-- has none. Returns true if it took any.
 function Data.CarryMissing(kept, other)
     local changed = false
-    for _, field in ipairs({ "rq", "ra", "lg", "gl", "ac" }) do
+    for _, field in ipairs({ "rq", "ra", "lg", "gl", "ac", "gv" }) do
         if kept[field] == nil and other[field] ~= nil then
             kept[field] = other[field]
             changed = true

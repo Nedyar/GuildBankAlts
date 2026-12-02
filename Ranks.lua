@@ -63,6 +63,9 @@ local function RankKey(guid)
     return entry and Ranks.Key(entry.rk)
 end
 
+-- A member's rank's name as the options compare it, or nil.
+Ranks.RankKey = RankKey
+
 -- The guild master ------------------------------------------------------------------------
 
 local gm   -- the guild master's GUID, while the roster still says so

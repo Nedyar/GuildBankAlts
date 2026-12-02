@@ -56,6 +56,7 @@ local BAG_GAP, BAG_GROUP_GAP, BAG_MIN, BAG_MAX = 2, 8, 14, TOP_HEIGHT + 4
 local BACKPACK_ICON = "Interface\\Buttons\\Button-Backpack-Up"
 local BANK_ICON = "Interface\\Icons\\INV_SideTab_Bank_c60"
 local EMPTY_BAG_ICON = "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag"
+local TAB_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"  -- a guild vault tab without one
 local CLOCK_ICON = "Interface\\Icons\\INV_Misc_PocketWatch_01"
 -- The room the slots and bags get in the tests, where frames have no size.
 local DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_BAR_WIDTH = 548, 300, 260
@@ -115,10 +116,35 @@ BankView.ItemString = ItemString
 
 -- Bank characters -------------------------------------------------------------------
 
+-- What the dropdown has for the guild vault, the game's own guild bank, in
+-- place of a GUID.
+BankView.VAULT = "vault"
+
+-- The guild vault as one more bank, once a member read it (Vault.lua):
+-- { guid = BankView.VAULT, name, vault = what we may see of it (Vault.View),
+-- bank = the tabs we may see as a bank character's containers }.
+local function VaultEntry(guild)
+    local vault = ns.Vault.View(guild)
+    if not vault then
+        return nil
+    end
+    local containers = {}
+    for _, tab in ipairs(vault.tabs) do
+        containers[#containers + 1] = { id = tab.index, z = ns.Vault.SLOTS, s = tab.slots }
+    end
+    return { guid = BankView.VAULT, name = L["Guild vault"], vault = vault, bank = { b = {}, k = containers }, items = true }
+end
+
+-- A guild vault tab's name, or its number.
+function BankView.TabName(tab)
+    return tab.name ~= "" and tab.name or ("#" .. tab.index)
+end
+
 -- The guild's bank characters we may see something of, by name: { { guid,
 -- name, record, bank, items, money }... }, record and bank being nil for one
 -- that has not shared what it holds, items and money whether our rank may
--- see them (Ranks.CanSee). Also how many bank characters the guild has.
+-- see them (Ranks.CanSee); then the guild vault, once a member read it.
+-- Also how many bank characters the guild has.
 function BankView.Banks(guild)
     local list, all = {}, 0
     local Ranks = ns.Ranks
@@ -144,6 +170,7 @@ function BankView.Banks(guild)
         end
         return a.guid < b.guid
     end)
+    list[#list + 1] = VaultEntry(guild)
     return list, all
 end
 
@@ -262,7 +289,11 @@ local function SlotOnEnter(slot)
         GameTooltip:SetText(BankView.ItemName(itemString), 1, 1, 1)
     end
     GameTooltip:AddLine(L["%d in this bank"]:format(BankView.Holding(owner.bank, item.i)), NORMAL_FONT_COLOR:GetRGB())
-    if owner.guid == ns.playerGUID then
+    if owner.vault then
+        -- Taken at a guild vault, as the game lets each rank: not requested.
+        GameTooltip:Show()
+        return
+    elseif owner.guid == ns.playerGUID then
         GameTooltip:AddLine(L["This is your own bank."], 0.7, 0.7, 0.7)
     elseif not ns.Ranks.Can(ns.playerGUID, ns.Ranks.MAKE) then
         GameTooltip:AddLine(L["Your rank may not make requests."], 0.7, 0.7, 0.7)
@@ -279,7 +310,7 @@ local function SlotOnClick(slot, mouseButton)
     end
     local itemString = ItemString(item)
     if mouseButton == "RightButton" then
-        if owner.guid ~= ns.playerGUID and ns.Ranks.Can(ns.playerGUID, ns.Ranks.MAKE) then
+        if not owner.vault and owner.guid ~= ns.playerGUID and ns.Ranks.Can(ns.playerGUID, ns.Ranks.MAKE) then
             ns.RequestForm.Open(owner.guid, itemString, BankView.Holding(owner.bank, item.i),
                 ns.Requests.Reserved(ns.Data.CurrentGuild(false), owner.guid, item.i))
         end
@@ -430,6 +461,12 @@ end
 local function BagOnEnter(button)
     local entry = button.entry
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    if entry.kind == "tab" then
+        GameTooltip:SetText(BankView.TabName(entry.tab), 1, 1, 1)
+        GameTooltip:AddLine(L["Seen %s ago"]:format(ns.Ago(entry.tab.t)), NORMAL_FONT_COLOR:GetRGB())
+        GameTooltip:Show()
+        return
+    end
     local container = entry.container
     if entry.kind == "backpack" then
         GameTooltip:SetText(L["Backpack"], 1, 1, 1)
@@ -461,6 +498,15 @@ local function BagOnLeave(button)
     Glow(button.view, nil)
 end
 
+-- A guild vault's tab clicked: the slots show it, as the game's do.
+local function BagOnClick(button)
+    local entry = button.entry
+    if entry and entry.kind == "tab" then
+        button.view.vaultTab = entry.tab.index
+        BankView.Refresh(button.view)
+    end
+end
+
 local function CreateBagButton(view)
     local button = CreateFrame("Button", nil, view.Bar)
     button.view = view
@@ -475,15 +521,24 @@ local function CreateBagButton(view)
     button.Frame = button:CreateTexture(nil, "OVERLAY")
     button.Frame:SetAtlas(BAG_FRAME)
     button.Frame:SetAllPoints()
+    -- Lit on the guild vault's tab shown.
+    button.Selected = button:CreateTexture(nil, "OVERLAY", nil, 1)
+    button.Selected:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+    button.Selected:SetBlendMode("ADD")
+    button.Selected:SetAllPoints()
+    button.Selected:Hide()
     local highlight = button:CreateTexture(nil, "HIGHLIGHT")
     highlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
     highlight:SetAllPoints()
     highlight:SetBlendMode("ADD")
     button:SetScript("OnEnter", BagOnEnter)
     button:SetScript("OnLeave", BagOnLeave)
+    button:SetScript("OnClick", BagOnClick)
     return button
 end
 
+-- entry: { kind, container } for a bag slot, { kind = "tab", tab, selected,
+-- dim } for a guild vault's tab (dim: the search matches none of its items).
 local function SetBagButton(button, entry)
     button.entry = entry
     local container = entry.container
@@ -492,6 +547,8 @@ local function SetBagButton(button, entry)
         icon = BACKPACK_ICON
     elseif entry.kind == "bank" then
         icon = BANK_ICON
+    elseif entry.kind == "tab" then
+        icon = entry.tab.icon > 0 and entry.tab.icon or TAB_ICON
     elseif container and container.bi then
         local _, _, _, bagIcon = BankView.ItemInfo(container.bi)
         icon = bagIcon
@@ -500,8 +557,10 @@ local function SetBagButton(button, entry)
     end
     button.Icon:SetTexture(icon)
     button.Icon:SetShown(icon ~= nil)
-    button.Icon:SetDesaturated(entry.kind == "bank" and not container)
+    button.Icon:SetDesaturated((entry.kind == "bank" and not container) or entry.dim == true)
+    button.Icon:SetAlpha(entry.dim and 0.4 or 1)
     button.Lock:SetShown(container ~= nil and container.lk == true)
+    button.Selected:SetShown(entry.selected == true)
     button:Show()
 end
 
@@ -606,10 +665,17 @@ local function ClockOnEnter(clock)
     if not bank then
         return
     end
-    if bank.bt then
-        GameTooltip:AddLine(L["Bags seen %s ago"]:format(ns.Ago(bank.bt)), 1, 1, 1)
+    if view.entry.vault then
+        -- The guild vault: each tab we may see.
+        for _, tab in ipairs(view.entry.vault.tabs) do
+            GameTooltip:AddLine(L["%s seen %s ago"]:format(BankView.TabName(tab), ns.Ago(tab.t)), 1, 1, 1)
+        end
+    else
+        if bank.bt then
+            GameTooltip:AddLine(L["Bags seen %s ago"]:format(ns.Ago(bank.bt)), 1, 1, 1)
+        end
+        GameTooltip:AddLine(bank.kt and L["Bank seen %s ago"]:format(ns.Ago(bank.kt)) or L["Bank not seen yet"], 1, 1, 1)
     end
-    GameTooltip:AddLine(bank.kt and L["Bank seen %s ago"]:format(ns.Ago(bank.kt)) or L["Bank not seen yet"], 1, 1, 1)
     GameTooltip:AddLine(view.guildMoneyTime and L["Guild money seen %s ago"]:format(ns.Ago(view.guildMoneyTime))
         or L["Guild money not seen yet: open the guild bank once."], 1, 1, 1)
     GameTooltip:Show()
@@ -713,7 +779,9 @@ function BankView.Create(parent)
     view.Clock:SetScript("OnEnter", ClockOnEnter)
     view.Clock:SetScript("OnLeave", GameTooltip_Hide)
 
-    view.Empty = view:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    -- Why no slot shows: on the slots' frame, as a frame's children draw
+    -- over all of its own regions (on the view, the frame's black hid it).
+    view.Empty = view.Items:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     view.Empty:SetPoint("CENTER", view.Items, "CENTER")
     view.Empty:SetWidth(420)
     view.Empty:SetWordWrap(true)
@@ -757,9 +825,47 @@ local function LayOut(view, entry, cells)
     end
 end
 
--- The GUID of the bank character the subtab shows, or nil.
+-- The GUID of the bank character the subtab shows (BankView.VAULT for the
+-- guild vault), or nil.
 function BankView.SelectedBank()
     return selectedBank
+end
+
+-- The guild vault: the slots of the tab shown (the one clicked, else the
+-- first we may see), and its tabs for the bar, dimmed when the search
+-- matches none of their items. No slots, and why, when we may see none.
+local function VaultContents(view, entry)
+    local vault = entry.vault
+    if not vault.known then
+        view.Empty:SetText(L["Nobody of your rank has opened the guild vault with this addon yet: which of its tabs your rank may see is not known."])
+        return nil, {}
+    elseif not vault.any then
+        view.Empty:SetText(L["Your rank may not see any of the guild vault's tabs."])
+        return nil, {}
+    elseif #vault.tabs == 0 then
+        view.Empty:SetText(L["Nobody has seen the guild vault's tabs your rank may see yet."])
+        return nil, {}
+    end
+    local shown = vault.tabs[1]
+    for _, tab in ipairs(vault.tabs) do
+        if tab.index == view.vaultTab then
+            shown = tab
+        end
+    end
+    view.vaultTab = shown.index
+    view.Empty:SetText("")
+    local cells, tabs = {}, {}
+    for slot = 1, ns.Vault.SLOTS do
+        cells[slot] = { item = shown.slots[slot], container = shown.index }
+    end
+    for _, tab in ipairs(vault.tabs) do
+        local matches = view.search == ""
+        for _, item in pairs(tab.slots) do
+            matches = matches or Matches(view, item)
+        end
+        tabs[#tabs + 1] = { kind = "tab", tab = tab, selected = tab == shown, dim = not matches }
+    end
+    return cells, tabs
 end
 
 function BankView.Refresh(view)
@@ -776,30 +882,40 @@ function BankView.Refresh(view)
     view.Dropdown:SetEnabled(#banks > 0)
 
     local bank = entry and entry.bank
-    -- Its slots, if our rank may see its items.
-    local slots = (bank and entry.items) and bank or nil
-    if not entry then
-        view.Empty:SetText(all > 0 and L["Your rank may not see any bank character."]
-            or L["The guild has no bank characters: give a character a bank rank (Options), and log in with it with this addon."])
-    elseif not bank then
-        view.Empty:SetText(L["%s has not shared what it holds yet: log in with it with this addon."]:format(entry.name))
-    elseif not slots then
-        view.Empty:SetText(L["Your rank may not see what %s holds."]:format(entry.name))
+    -- Its slots, if our rank may see its items; its bag slots, or the
+    -- guild vault's tabs.
+    local cells, bags
+    if entry and entry.vault then
+        cells, bags = VaultContents(view, entry)
     else
-        view.Empty:SetText("")
+        local slots = (bank and entry.items) and bank or nil
+        if not entry then
+            view.Empty:SetText(all > 0 and L["Your rank may not see any bank character."]
+                or L["The guild has no bank characters: give a character a bank rank (Options), and log in with it with this addon."])
+        elseif not bank then
+            view.Empty:SetText(L["%s has not shared what it holds yet: log in with it with this addon."]:format(entry.name))
+        elseif not slots then
+            view.Empty:SetText(L["Your rank may not see what %s holds."]:format(entry.name))
+        else
+            view.Empty:SetText("")
+        end
+        cells, bags = slots and BankView.Cells(slots), slots and BankView.BagSlots(slots) or {}
     end
-    LayOut(view, entry, slots and BankView.Cells(slots) or {})
-    LayOutBags(view, slots and BankView.BagSlots(slots) or {})
+    LayOut(view, entry, cells or {})
+    LayOutBags(view, bags)
 
     local guildMoney, guildMoneyTime = ns.Bank.GuildMoney(guild)
     view.guildMoneyTime = guildMoneyTime
     view.GuildMoney:SetText(L["In the bank: %s"]:format(guildMoney and Money(guildMoney) or "-"))
     view.Money:SetText(bank and entry.money and L["On the character: %s"]:format(Money(bank.m or 0)) or "")
-    view.Search:SetShown(slots ~= nil)
+    view.Search:SetShown(cells ~= nil)
     view.Footer:SetShown(bank ~= nil)
-    view.Empty:SetShown(slots == nil)
+    view.Empty:SetShown(cells == nil)
     view.refreshing = false
     ns.MailToBank.Update()
+    if ns.GuildTab.UpdateHint then
+        ns.GuildTab.UpdateHint()
+    end
 end
 
 function BankView.Init()

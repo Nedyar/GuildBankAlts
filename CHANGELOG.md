@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 - The guild vault in the Bank subtab
+
+- **The guild vault, the game's own guild bank, in the Bank subtab**: one more entry in the dropdown, after the bank characters, once a member has opened a guild vault with the addon. Its tabs go where a bank character's bags go; clicking one shows its 98 slots, laid out as the game's. Pointing at an item shows it, with how many the tabs you see hold of it. Its items are not requested: they are taken at a guild vault, as the game lets each rank (the hint under the subtab says so, and Send items is off). A search dims the tabs with nothing that matches; the clock tells when each tab was last seen.
+- **Read by any member who opens a guild vault**: the addon asks the game for the tabs their rank may view, one at a time, and shares them with the guild. A tab the game does not answer for is left as last read, never taken for empty. The newest read of each tab is the one shown; a member whose read of a tab a newer one replaces drops theirs, so the guild keeps the last read of each tab only.
+- **Each member sees the tabs their rank may view in the game**, as the last member of their rank to open a guild vault with the addon found; until one has, none, and the subtab says why. The guild master sees every tab. As with the options' rights, what a member may not see still reaches their client with the sync; the addon does not show it.
+- **Members on 0.4.3 and older keep working** with members on 0.5.0: they do not see the guild vault, and pass records on without it; a member on 0.5.0 keeps the read it knew.
+- **Fixed: why no slot shows was hidden.** The Bank subtab's reason (your rank may not see what a bank character holds, it has not shared it yet...) was drawn under the slots' black background; it now shows over it.
+
 ## 0.4.3 - Bank slots fill their room
 
 - **The Bank subtab's slots fill the room they have.** They were laid out in the guild bank's columns of 7 slots down, scaled down until they fitted across: a bank character with many slots got small slots in a single band at the top, and the bottom of the frame stayed empty. The columns now have as many slots down as make the slots the largest (the guild bank's 7 when all of them fit at full size), so they fill the frame's height too: 148 slots in the guild window come out about a fifth larger.

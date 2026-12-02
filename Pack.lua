@@ -24,6 +24,8 @@ Pack.LIMITS = {
     optionRanks = 20, -- ranks the guild's options name, at one place
     optionBanks = 30, -- bank characters the guild's options name
     options = 8000,  -- bytes of the guild's options, packed
+    vaultSlots = 98, -- slots of a guild vault's tab
+    vault = 8000,    -- bytes of what a member saw in the guild vault, packed
 }
 
 -- The types of the guild vault's log entries (gl), by the names the game
@@ -80,6 +82,14 @@ Pack.VAULT_TYPES = {
 --       GUID] = { [rank] = what it may see of it (Ranks.ITEMS, MONEY) } } },
 --       ranks by their names in lower case. Packed apart, with a format
 --       number of its own: a later format is skipped, not refused.
+--   gv = what the member saw in the guild vault, the game's own guild bank
+--       (see Vault.lua): { rt = when they last read it, rk = their rank's
+--       name then (in lower case), vw = the tabs it might view then (tab N
+--       adds 2^(N-1)), nt = how many tabs the vault had, tb = { [tab] = {
+--       t = when they read it, n = its name, ic = its icon (a file ID, 0
+--       for none), s = { [slot] = { i, n, s } as a container's } } } }, the
+--       tabs they hold the last read of. Packed apart, with a format number
+--       of its own, like cf (written, empty, before it when there is none).
 -- rq, ra, lg and ac are nil until known: a client that lost its data does
 -- not tell the guild it has none.
 -- A packed record is prefixed by its length, so fields added later are
@@ -375,6 +385,84 @@ local function ReadOptions(reader)
     return options
 end
 
+-- What a member saw in the guild vault (gv): a text of its own, like the
+-- options, which starts with the format's number.
+local VAULT_FORMAT = 1
+
+local function VaultText(vault)
+    local inner = Pack.Writer()
+    inner:UInt(VAULT_FORMAT)
+    inner:UInt(vault.rt)
+    inner:Str(vault.rk or "")
+    inner:UInt(vault.vw or 0)
+    inner:UInt(vault.nt or 0)
+    local tabs = SortedKeys(vault.tb or {})
+    inner:UInt(#tabs)
+    for _, index in ipairs(tabs) do
+        local tab = vault.tb[index]
+        inner:UInt(index)
+        inner:UInt(tab.t)
+        inner:Str(tab.n or "")
+        inner:UInt(tab.ic or 0)
+        local slots = SortedKeys(tab.s or {})
+        inner:UInt(#slots)
+        for _, slot in ipairs(slots) do
+            local item = tab.s[slot]
+            inner:UInt(slot)
+            inner:UInt(item.i)
+            inner:UInt(item.n)
+            inner:Str(item.s or "")
+        end
+    end
+    return inner:Result()
+end
+
+-- How many bytes it packs to (at most LIMITS.vault).
+function Pack.VaultSize(vault)
+    return #VaultText(vault)
+end
+
+local function WriteVault(writer, vault)
+    writer:Str(vault and VaultText(vault) or "")
+end
+
+local function ReadVault(reader)
+    local text = reader:Str(LIMITS.vault)
+    if text == "" then
+        return nil
+    end
+    reader = Pack.Reader(text)
+    if reader:UInt() ~= VAULT_FORMAT then
+        -- Written by a later version, in a form this one does not know.
+        return nil
+    end
+    local vault = { rt = reader:UInt(), tb = {} }
+    local rank = reader:Str(LIMITS.rankName)
+    vault.rk = rank ~= "" and rank or nil
+    vault.vw, vault.nt = reader:UInt(), reader:UInt()
+    local count = reader:UInt()
+    if count > LIMITS.tabs then
+        error("too many tabs", 0)
+    end
+    for _ = 1, count do
+        local index = reader:UInt()
+        local tab = { t = reader:UInt(), n = reader:Str(LIMITS.text), ic = reader:UInt(), s = {} }
+        local filled = reader:UInt()
+        if filled > LIMITS.vaultSlots then
+            error("too many slots", 0)
+        end
+        for _ = 1, filled do
+            local slot = reader:UInt()
+            local item = { i = reader:UInt(), n = reader:UInt() }
+            local itemString = reader:Str(LIMITS.item)
+            item.s = itemString ~= "" and itemString or nil
+            tab.s[slot] = item
+        end
+        vault.tb[index] = tab
+    end
+    return vault
+end
+
 -- Logs: oldest first, each time written as the gap from the one before,
 -- which most often fits in one or two bytes.
 local function WriteWhat(writer, entry)
@@ -514,9 +602,14 @@ local function RecordBody(guid, record)
     -- Since 0.3.2: older readers skip it.
     WriteAccepted(writer, record.ac)
     -- Since 0.4.0: older readers skip it. Only when there are options (the
-    -- guild master's record), so the others pack as they did before.
-    if record.cf then
+    -- guild master's record) or something after them, so the others pack as
+    -- they did before.
+    if record.cf or record.gv then
         WriteOptions(writer, record.cf)
+    end
+    -- Since 0.5.0: older readers skip it.
+    if record.gv then
+        WriteVault(writer, record.gv)
     end
     return writer:Result()
 end
@@ -562,6 +655,10 @@ function Pack.ReadRecord(reader)
     -- Records packed before 0.4.0 end here.
     if not reader:AtEnd() then
         record.cf = ReadOptions(reader)
+    end
+    -- Records packed before 0.5.0 end here, and those without a vault read.
+    if not reader:AtEnd() then
+        record.gv = ReadVault(reader)
     end
     -- Anything left was added by a later version.
     return guid, record

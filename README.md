@@ -40,6 +40,24 @@ window, and asks them for items.
   you send to the bank. The game lets no addon open a mailbox, so with none
   open the button waits a few minutes for you to open one (with your
   Interact key, or a right-click on it).
+- **The guild vault.** The game's own guild bank is in the Bank subtab too,
+  as **Guild vault** in the dropdown, after the bank characters, once a
+  member has opened a guild vault with the addon. Its tabs go where a bank
+  character's bags go; click one to see its 98 slots, laid out as the
+  game's. A search dims the tabs with nothing that matches, and the clock
+  tells when each tab was last seen. Its items are not requested: they are
+  taken at a guild vault, as the game lets each rank.
+  - **Read by whoever opens it.** The game gives an addon a tab's items
+    only at a guild vault, once asked for, so any member who opens one has
+    the addon ask for the tabs their rank may view, one at a time, and share
+    them. Of each tab the newest read is shown, and a member whose read of a
+    tab a newer one replaces drops theirs: the guild keeps the last read of
+    each tab only.
+  - **The tabs your rank may view in the game.** Each member sees the tabs
+    their rank may view, as the last member of that rank to open a guild
+    vault with the addon found; until one has, none, and the subtab says
+    so. The guild master sees every tab. As with the options' rights, the
+    sync still brings every member all of it; the addon does not show it.
 - **Requests.** Right-click an item to request it: how many, how you want
   it, and an optional note. You can ask for no more than the bank
   character holds, less what the accepted requests made to it still await
@@ -234,8 +252,8 @@ lua5.1 Tests\run.lua . Tests
 
 They load LibGuildSync's and the addon's real files into simulated clients
 that talk through a simulated server, with bags, banks, trades, mail and the
-guild vault's log, and check the sync, the saved data, the requests, the
-bank's log and the guild window tab. One
+guild vault (its tabs and its log), and check the sync, the saved data, the
+requests, the bank's log, the guild vault's tabs and the guild window tab. One
 test puts members on the last release (taken from its git tag) in the same
 guild as members on this version.
 

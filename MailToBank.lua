@@ -26,13 +26,15 @@ end
 MailToBank.MailboxOpen = MailboxOpen
 
 -- The bank character to send to (the one the Bank subtab shows): its GUID
--- and name, or nil and why not ("none", "own").
+-- and name, or nil and why not ("none", "own", "vault": the guild vault).
 function MailToBank.Target()
     local guid = ns.BankView.SelectedBank()
     if not guid then
         return nil, nil, "none"
     elseif guid == ns.playerGUID then
         return nil, nil, "own"
+    elseif guid == ns.BankView.VAULT then
+        return nil, nil, "vault"
     end
     local guild = ns.Data.CurrentGuild(false)
     return guid, ns.Data.NameOf(guid, guild and guild.members[guid])
@@ -93,6 +95,8 @@ local function OnEnter(self)
     GameTooltip:SetText(L["Send items"], 1, 1, 1)
     if why == "own" then
         GameTooltip:AddLine(L["This is your own bank."], 0.7, 0.7, 0.7, true)
+    elseif why == "vault" then
+        GameTooltip:AddLine(L["The guild vault takes items in person, at a guild vault."], 0.7, 0.7, 0.7, true)
     elseif name then
         GameTooltip:AddLine(L["A mail to %s, ready for you to attach what you send to the bank."]:format(name), nil, nil, nil, true)
         if IsWaiting() then

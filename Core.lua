@@ -52,7 +52,7 @@ events:SetScript("OnEvent", function(self, event, name)
         Lib.Start(ns)
         -- Each part starts on its own, so a failure in one (reported as a normal
         -- Lua error) does not stop the others.
-        for _, init in ipairs({ ns.Bank.Init, ns.Requests.Init, ns.Log.Init, ns.Deliveries.Init, ns.BankView.Init,
+        for _, init in ipairs({ ns.Bank.Init, ns.Requests.Init, ns.Log.Init, ns.Vault.Init, ns.Deliveries.Init, ns.BankView.Init,
                 ns.MailToBank.Init, ns.Prepare.Init, ns.BagLocks.Init, ns.RequestList.Init, ns.GuildTab.Init, ns.Options.Init }) do
             xpcall(init, geterrorhandler())
         end

@@ -128,6 +128,22 @@ end
 
 local UpdateBadge
 
+-- The hint under the Bank subtab: how to ask a bank character for items,
+-- or, with the guild vault shown, where its items are taken.
+function GuildTab.UpdateHint()
+    if not page or not page.Hint then
+        return
+    end
+    if ns.BankView.SelectedBank() == ns.BankView.VAULT then
+        page.Hint:SetText(L["The guild vault: each tab as a member of the guild last saw it."] .. "\n"
+            .. L["Its items are taken at a guild vault, as the game lets your rank."])
+    else
+        page.Hint:SetText(L["Right-click an item to request it."] .. "\n"
+            .. L["By mail: %s per stack, cash on delivery. In person: free."]
+                :format(ns.BankView.Coin(ns.Requests.MAIL_FEE, "Copper")))
+    end
+end
+
 local function RefreshPage()
     if not page or not page:IsShown() then
         return
@@ -363,9 +379,7 @@ local function CreatePage()
     page.Hint:SetPoint("LEFT", page.Content, "BOTTOMLEFT", 4, -15)
     page.Hint:SetPoint("RIGHT", page.Send, "LEFT", -8, 0)
     page.Hint:SetJustifyH("LEFT")
-    page.Hint:SetText(L["Right-click an item to request it."] .. "\n"
-        .. L["By mail: %s per stack, cash on delivery. In person: free."]
-            :format(ns.BankView.Coin(ns.Requests.MAIL_FEE, "Copper")))
+    GuildTab.UpdateHint()
     page.OnlyOpen = FilterCheck(L["Only open requests"], onlyOpen, function(checked)
         onlyOpen = checked
     end)
