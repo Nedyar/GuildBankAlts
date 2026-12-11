@@ -90,6 +90,9 @@ Pack.VAULT_TYPES = {
 --       for none), s = { [slot] = { i, n, s } as a container's } } } }, the
 --       tabs they hold the last read of. Packed apart, with a format number
 --       of its own, like cf (written, empty, before it when there is none).
+--   lf = how the member's copy of the vault's log (gl) was merged
+--       (Log.FORMAT); nil for one merged by a version before 0.5.2, which
+--       may hold entries twice (written, with cf and gv empty, when set).
 -- rq, ra, lg and ac are nil until known: a client that lost its data does
 -- not tell the guild it has none.
 -- A packed record is prefixed by its length, so fields added later are
@@ -604,12 +607,16 @@ local function RecordBody(guid, record)
     -- Since 0.4.0: older readers skip it. Only when there are options (the
     -- guild master's record) or something after them, so the others pack as
     -- they did before.
-    if record.cf or record.gv then
+    if record.cf or record.gv or record.lf then
         WriteOptions(writer, record.cf)
     end
     -- Since 0.5.0: older readers skip it.
-    if record.gv then
+    if record.gv or record.lf then
         WriteVault(writer, record.gv)
+    end
+    -- Since 0.5.2: older readers skip it.
+    if record.lf then
+        writer:UInt(record.lf)
     end
     return writer:Result()
 end
@@ -659,6 +666,11 @@ function Pack.ReadRecord(reader)
     -- Records packed before 0.5.0 end here, and those without a vault read.
     if not reader:AtEnd() then
         record.gv = ReadVault(reader)
+    end
+    -- Records packed before 0.5.2 end here, and those without lf.
+    if not reader:AtEnd() then
+        local format = reader:UInt()
+        record.lf = format > 0 and format or nil
     end
     -- Anything left was added by a later version.
     return guid, record

@@ -153,7 +153,12 @@ window, and asks them for items.
     member opens it, its log, items (the tabs they may see) and money, is
     read and shared. The game only keeps its last entries; the guild keeps
     what its members read before, so the log reaches further back. The same
-    entry read by several members shows once.
+    entry read by several members shows once: each read is placed where it
+    meets what was known, entry by entry, the money left after each money
+    entry telling apart those otherwise alike (many deposits of 1 copper, a
+    renamed character's). Money entries go in the order their balances
+    tell. Entries the game dropped before anyone read them are missing, and
+    the balances around them show it.
 
   Pointing at a money line shows how much the bank character, or the
   guild vault, had before and after it (the vault's is worked out from

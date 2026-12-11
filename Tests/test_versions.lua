@@ -3,7 +3,7 @@ local H = ...
 -- Members on the last release and members on this version share one guild:
 -- both must keep talking, whoever holds the bank character. The release is
 -- taken from its git tag (H.Release); it runs on this LibGuildSync.
-local RELEASE = "v0.5.0"
+local RELEASE = "v0.5.1"
 
 H.section("Versions: against " .. RELEASE)
 local old = H.Release(RELEASE)
@@ -237,4 +237,9 @@ world:RunFor(300)
 kept = newMember.ns.Data.GetGuild("Test Guild").members[reader.guid]
 H.check(kept ~= nil and kept.t == readerTime and kept.gv ~= nil and VaultTabs(newMember) == 1,
     "a member on this version gets the newer record through a member on " .. RELEASE .. ", keeping the vault read it knew")
+-- How the reader's copy of the vault's log was merged (since 0.5.2), kept
+-- the same way.
+if newMember.ns.Log.FORMAT then
+    H.eq(kept and kept.lf, newMember.ns.Log.FORMAT, "and how its copy of the vault's log was merged")
+end
 Errors(world, "the guild vault across versions")

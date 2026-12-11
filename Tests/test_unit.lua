@@ -38,12 +38,13 @@ H.check(back.bk == nil and back.gb == nil and back.rq == nil and back.ra == nil 
 
 -- A later version's extra fields are skipped, and the next record still reads.
 -- They come after this version's last: the guild's options and the guild
--- vault (empty texts when there are none).
+-- vault (empty texts when there are none), and how the vault's log was
+-- merged (2).
 local body = Pack.RecordString(GUID, record)
 local reader = Pack.Reader(body)
 local length = reader:UInt()
 local longer = Pack.Writer()
-longer:Str(body:sub(reader.pos, reader.pos + length - 1) .. "\0\0\1\2\3")
+longer:Str(body:sub(reader.pos, reader.pos + length - 1) .. "\0\0\2\1\2\3")
 longer:Raw(Pack.RecordString(OTHER, bare))
 reader = Pack.Reader(longer:Result())
 key = Pack.ReadRecord(reader)

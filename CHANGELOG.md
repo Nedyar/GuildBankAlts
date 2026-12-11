@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 - The guild vault's log, once each
+
+- **Fixed: the guild vault's entries showed twice or more in the Log subtab, with balances that did not add up.** Each read of the vault's log (the game gives only its last entries, their age to the hour) was merged entry by entry, taking an entry alike one known and close in time for it. With many entries alike (deposits of 1 copper one after another, several stacks of the same item), or a character renamed, it placed them wrong, and took some for new: a tab purchase showed three times, and each copy kept the balances of the read it came from. Now each of the vault's logs (its money's, each tab's) is merged in its order: a read is placed where it meets what was known, entry by entry; the money left after a money entry tells apart entries otherwise alike, and a renamed character's.
+- **Fixed: a tab bought with the vault's money made every balance before it a tab's price too high.** The purchase's line ("purchased a guild bank tab") was taken for money leaving the vault, on top of the withdrawal for it ("withdrew ... to purchase a guild bank tab"); it now leaves the vault's money as it is. The same entries read before and after the purchase then had balances a tab's price apart, and showed twice. The balances saved before get the price back.
+- **The money entries go in the order their balances tell**, each after the one whose money left is its money before: reads disagree on times by up to an hour, balances do not.
+- **The copies saved before are cleaned when read**: a money entry with the same money left after it, or another entry alike read at another time, close in time, shows once (several entries alike from one read stay as many). What was read since November stays; of two item entries alike, read at different times within two hours, only one may be left.
+- Entries the game dropped before any member read them (it keeps only the last ones, and many deposits push them out) are still missing: the balances around them show it.
+
 ## 0.5.1 - The guild vault first
 
 - **The guild vault is the first entry of the Bank subtab's dropdown**, before the bank characters. Until you choose one, the subtab shows it if your rank may see any of its tabs; else the first bank character.

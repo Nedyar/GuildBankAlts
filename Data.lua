@@ -341,6 +341,11 @@ local function CleanGuildLog(log, newest)
     return clean
 end
 
+-- How the vault's log copy was merged (lf): a small number.
+local function CleanFormat(format)
+    return IsCount(format, 1000) and format > 0 and format or nil
+end
+
 -- A checked copy of a record, or nil when it cannot be trusted. now is given
 -- for records from other clients, which may not be dated in the future.
 function Data.CleanRecord(record, now)
@@ -349,7 +354,7 @@ function Data.CleanRecord(record, now)
         return nil
     end
     for field, cleaner in pairs({ bk = CleanBank, rq = CleanRequests, ra = CleanAnswers, gb = CleanGuildMoney,
-            lg = CleanLog, gl = CleanGuildLog, ac = CleanAccepted, cf = CleanOptions, gv = CleanVault }) do
+            lg = CleanLog, gl = CleanGuildLog, ac = CleanAccepted, cf = CleanOptions, gv = CleanVault, lf = CleanFormat }) do
         if record[field] ~= nil then
             clean[field] = cleaner(record[field], clean.t)
             if not clean[field] then
@@ -382,15 +387,15 @@ function Data.Stats(record)
 end
 
 -- The copy kept of a member takes the requests, answers, logs, accepted
--- requests and guild vault read only the other copy knows: the owner lost
--- its data and has not seen the guild's copy yet, or (accepted requests,
--- the vault) the copy came through a member on an older version, which
--- drops them. And the guild's options, if the other copy's are newer (set
--- later, by their own time): a copy through a member on an older version
--- has none. Returns true if it took any.
+-- requests, guild vault read and how its vault log was merged only the
+-- other copy knows: the owner lost its data and has not seen the guild's
+-- copy yet, or (accepted requests, the vault, lf) the copy came through a
+-- member on an older version, which drops them. And the guild's options, if
+-- the other copy's are newer (set later, by their own time): a copy through
+-- a member on an older version has none. Returns true if it took any.
 function Data.CarryMissing(kept, other)
     local changed = false
-    for _, field in ipairs({ "rq", "ra", "lg", "gl", "ac", "gv" }) do
+    for _, field in ipairs({ "rq", "ra", "lg", "gl", "ac", "gv", "lf" }) do
         if kept[field] == nil and other[field] ~= nil then
             kept[field] = other[field]
             changed = true

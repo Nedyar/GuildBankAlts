@@ -9,9 +9,12 @@
 --     tab and of its money, with how long ago to the hour) and keeps it in
 --     their record (gl), together with what the guild knew of it before,
 --     so the log reaches further back than the game's.
--- The same vault entry read by several members, or twice, is told once:
--- entries alike (same type, name, item or money, tabs) whose times are close
--- are the same entry.
+-- The same vault entry read by several members, or twice, is told once.
+-- Each of the vault's logs (its money's, each tab's) is a sequence the game
+-- gives the end of: a read is placed where its start meets what was known,
+-- entry by entry (Log.MergeVault). Copies merged before this (Log.FORMAT)
+-- placed each entry on its own, and took some for new: they are cleaned of
+-- them when read (Log.CleanCopy).
 -- A bank character that puts money into the vault or takes it out writes it
 -- down too (via Log.VAULT), with the money it had: the vault's line then
 -- tells both, and the bank character's is not listed apart (see Log.Lines).
@@ -132,6 +135,12 @@ end
 
 -- The guild vault's log --------------------------------------------------------------------
 
+-- How our copy of the vault's log was merged (lf in our record, see
+-- Pack.lua): copies without it, or with a lower one, were merged by an
+-- earlier version (2: a trial of 0.5.2 that still took a tab's purchase
+-- for money out of the vault).
+Log.FORMAT = 3
+
 local function VaultKey(entry)
     return table.concat({ entry.y, entry.w, entry.i or 0, entry.s or "", entry.n or 0, entry.m or 0, entry.b or 0, entry.d or 0 }, "|")
 end
@@ -146,91 +155,450 @@ local function Stream(entry)
     return entry.i and (entry.b or 0) or "money"
 end
 
--- The entry of base that entry is, if any: alike, the closest in time, not
--- taken yet, and not before position from.
-local function Match(byKey, entry, now, from)
-    local best
-    for _, candidate in ipairs(byKey[VaultKey(entry)] or {}) do
-        if not candidate.used and candidate.index >= from and Close(candidate.entry, entry, now)
-                and (not best or math.abs(candidate.entry.t - entry.t) < math.abs(best.entry.t - entry.t)) then
-            best = candidate
+-- Two reads of the same entry: alike in what the game tells of it, by the
+-- same name, and close in time (the game gives its age to the hour). For
+-- money, the same money left after it when both know it, which tells apart
+-- entries otherwise alike (as many deposits of 1 copper), then whatever the
+-- name (a character renamed shows under its new name); loosely, not
+-- looking at it (a read made while the vault's money was not known yet
+-- worked it out wrong).
+local function Same(a, b, now, loose)
+    if a.y ~= b.y or a.i ~= b.i or (a.s or "") ~= (b.s or "") or a.n ~= b.n or a.m ~= b.m or a.b ~= b.b or a.d ~= b.d then
+        return false
+    end
+    local balances = a.m ~= nil and a.r ~= nil and b.r ~= nil
+    if balances and a.r == b.r then
+        return Close(a, b, now)
+    end
+    if a.w ~= b.w or (balances and not loose) then
+        return false
+    end
+    return Close(a, b, now)
+end
+
+-- Where two copies of one of the vault's logs meet: the shift d (older's
+-- entry i is newer's entry i + d) whose stretch in common is the longest,
+-- entry by entry alike; nil when there is none. As both run to the end of
+-- what someone read, a stretch in common runs to the end of one of them,
+-- from the start of one of them. Loosely, the money left after money
+-- entries may differ, but by the same all along (a read that saw the
+-- vault's money wrong).
+local function Align(older, newer, now, loose)
+    local best, bestLength
+    for d = 1 - #older, #newer - 1 do
+        local first, last = math.max(1, 1 - d), math.min(#older, #newer - d)
+        local length = last - first + 1
+        if length > 0 and (not bestLength or length > bestLength) then
+            local alike, shift = true, nil
+            for i = last, first, -1 do
+                local a, b = older[i], newer[i + d]
+                if not Same(a, b, now, loose) then
+                    alike = false
+                    break
+                end
+                if a.m and a.r and b.r then
+                    if shift == nil then
+                        shift = b.r - a.r
+                    elseif shift ~= b.r - a.r then
+                        alike = false
+                        break
+                    end
+                end
+            end
+            if alike then
+                best, bestLength = d, length
+            end
         end
     end
     return best
 end
 
--- base and more: vault entries, oldest first. Returns base with the entries
--- only more has, oldest first: an entry of more alike one of base and close
--- in time is the same entry (and keeps base's time, and its money left if
--- base's does not know it).
--- read: more is what the game just gave, the last entries of each of its
--- logs. The game gives their age only to the hour, so a new entry alike one
--- that is older than what it gave could be taken for it: in each log, the
--- entries of base before the one the oldest given matches are not looked
--- at (the oldest that base has, if base lost the very oldest to its limit).
-function Log.MergeVault(base, more, now, read)
-    local byKey, result = {}, {}
-    for index, entry in ipairs(base) do
-        local key = VaultKey(entry)
-        byKey[key] = byKey[key] or {}
-        table.insert(byKey[key], { entry = entry, index = index })
-        result[index] = { entry = entry, order = index }
+-- An entry both copies have: older's time (as first told), newer's name (a
+-- character renamed) and money left (worked out later), unless unknown.
+local function Shared(old, new)
+    local copy = {}
+    for field, value in pairs(old) do
+        copy[field] = value
     end
-    local from = {}
-    if read then
-        for _, entry in ipairs(more) do
-            local stream = Stream(entry)
-            if not from[stream] then
-                local anchor = Match(byKey, entry, now, 1)
-                from[stream] = anchor and anchor.index
+    copy.w = new.w
+    if new.r ~= nil then
+        copy.r = new.r
+    end
+    return copy
+end
+
+-- Entries of one log, in its order, no earlier in time than the one before
+-- them (times from two reads may be off by up to an hour).
+local function InOrder(list)
+    for index = 2, #list do
+        if list[index].t < list[index - 1].t then
+            local copy = {}
+            for field, value in pairs(list[index]) do
+                copy[field] = value
             end
+            copy.t = list[index - 1].t
+            list[index] = copy
         end
     end
-    for index, entry in ipairs(more) do
-        local best = Match(byKey, entry, now, from[Stream(entry)] or 1)
-        if best then
-            best.used = true
-            if best.entry.r == nil and entry.r ~= nil then
-                local copy = {}
-                for field, value in pairs(best.entry) do
-                    copy[field] = value
-                end
-                copy.r = entry.r
-                result[best.index].entry = copy
-            end
-        else
-            result[#result + 1] = { entry = entry, order = #base + index }
-        end
+    return list
+end
+
+local function ByTime(list)
+    for index, entry in ipairs(list) do
+        list[index] = { entry = entry, order = index }
     end
-    table.sort(result, function(a, b)
+    table.sort(list, function(a, b)
         if a.entry.t ~= b.entry.t then
             return a.entry.t < b.entry.t
         end
         return a.order < b.order
     end)
-    for index, item in ipairs(result) do
-        result[index] = item.entry
+    for index, item in ipairs(list) do
+        list[index] = item.entry
     end
-    return result
+    return list
 end
 
--- Every member's reads, merged: the vault's entries, oldest first, and the
--- names of its tabs as last read.
-function Log.VaultEntries(guild)
-    local reads = {}
-    for guid, record in pairs(guild and guild.members or {}) do
-        if record.gl and Data.IsShareable(record) and ns.Roster.IsKnownGUID(guid) then
-            reads[#reads + 1] = record.gl
+-- Where two copies do not meet entry by entry (copies merged by an earlier
+-- version hold their entries in other orders): each entry of newer taken
+-- for the closest one of older alike not taken yet, or added. By time.
+local function Matched(older, newer, now)
+    local result, taken = {}, {}
+    for index, entry in ipairs(older) do
+        result[index] = entry
+    end
+    for _, entry in ipairs(newer) do
+        local best, bestGap
+        for index, candidate in ipairs(older) do
+            if not taken[index] and Same(candidate, entry, now) then
+                local gap = math.abs(candidate.t - entry.t)
+                if not best or gap < bestGap then
+                    best, bestGap = index, gap
+                end
+            end
+        end
+        if best then
+            taken[best] = true
+            result[best] = Shared(older[best], entry)
+        else
+            result[#result + 1] = entry
         end
     end
-    table.sort(reads, function(a, b)
-        return a.t > b.t
-    end)
-    local now, entries = ns.Now(), {}
-    for _, read in ipairs(reads) do
-        entries = Log.MergeVault(entries, read.e, now)
+    return ByTime(result)
+end
+
+-- Whether, outside where they meet (older's entries first to last, newer's
+-- first + d to last + d), both still have an entry alike: copies in other
+-- orders may meet by an entry at an end. (In a read, an entry alike one
+-- the game no longer gave is a new one.)
+local function AlikeLeft(older, newer, d, now)
+    local first, last = math.max(1, 1 - d), math.min(#older, #newer - d)
+    for i = 1, #older do
+        if i < first or i > last then
+            for j = 1, #newer do
+                if (j < first + d or j > last + d) and Same(older[i], newer[j], now) then
+                    return true
+                end
+            end
+        end
     end
-    return entries, reads[1] and reads[1].tn or {}
+    return false
+end
+
+-- One of the vault's logs, oldest first: what was known (older) and a
+-- later read of it, or a later member's copy (newer). Where they meet
+-- (strictly, else loosely), their entries in common once, with what comes
+-- before and after in either; where they do not, entry by entry. careful:
+-- newer is a copy merged by an earlier version, whose entries may be in
+-- another order; one that meets older by an entry at an end, with entries
+-- alike left on both sides, goes entry by entry too.
+local function MergeStream(older, newer, now, careful)
+    if #newer == 0 then
+        return older
+    elseif #older == 0 then
+        return newer
+    end
+    local d = Align(older, newer, now, false) or Align(older, newer, now, true)
+    if not d or (careful and AlikeLeft(older, newer, d, now)) then
+        return Matched(older, newer, now)
+    end
+    local result = {}
+    local first, last = math.max(1, 1 - d), math.min(#older, #newer - d)
+    for i = 1, first - 1 do
+        result[#result + 1] = older[i]
+    end
+    for j = 1, first + d - 1 do
+        result[#result + 1] = newer[j]
+    end
+    for i = first, last do
+        result[#result + 1] = Shared(older[i], newer[i + d])
+    end
+    for i = last + 1, #older do
+        result[#result + 1] = older[i]
+    end
+    for j = last + d + 1, #newer do
+        result[#result + 1] = newer[j]
+    end
+    return InOrder(result)
+end
+
+-- The money entries that put money into the vault; the others take it out,
+-- but a tab's purchase (buyTab): its price left the vault with the
+-- withdrawal for it (withdrawForTab), the purchase is only told. (Taking
+-- it out again made the money worked out before it a tab's price too high;
+-- the guild's own log adds up only without.)
+local VAULT_IN = { [Pack.VAULT_TYPES.deposit] = true, [Pack.VAULT_TYPES.depositSummary] = true, [Pack.VAULT_TYPES.refundRename] = true }
+local BUY_TAB = Pack.VAULT_TYPES.buyTab
+
+-- How much a money entry of the vault changes its money.
+function Log.VaultDelta(entry)
+    if VAULT_IN[entry.y] then
+        return entry.m
+    elseif entry.y == BUY_TAB then
+        return 0
+    end
+    return -entry.m
+end
+
+-- The money log in the order its balances tell: an entry comes after the
+-- one whose money left is its money before, the latest not after it (the
+-- vault's money may come back to the same), else the earliest after it by
+-- less than reads disagree on (they give times only to the hour, and
+-- copies from different reads disagree on them; the balances do not).
+-- Entries whose balance is unknown go by time. Then no entry earlier in
+-- time than the one before it.
+local function ChainOrder(list)
+    local byAfter, before, after = {}, {}, {}
+    for index, entry in ipairs(list) do
+        if entry.r then
+            byAfter[entry.r] = byAfter[entry.r] or {}
+            table.insert(byAfter[entry.r], index)
+            before[index] = entry.r - Log.VaultDelta(entry)
+        end
+    end
+    local previous = {}
+    local function Reaches(from, target)
+        local steps = 0
+        while from and steps <= #list do
+            if from == target then
+                return true
+            end
+            from, steps = previous[from], steps + 1
+        end
+        return false
+    end
+    for index, entry in ipairs(list) do
+        if before[index] then
+            local best, bestLate
+            for _, candidate in ipairs(byAfter[before[index]] or {}) do
+                local t = list[candidate].t
+                local late = t > entry.t
+                if candidate ~= index and not after[candidate] and not (late and t - entry.t > SAME_ENTRY)
+                        and not Reaches(candidate, index) then
+                    if not best or (bestLate and not late)
+                            or (bestLate == late and (late and t < list[best].t or not late and t > list[best].t)) then
+                        best, bestLate = candidate, late
+                    end
+                end
+            end
+            if best then
+                previous[index], after[best] = best, index
+            end
+        end
+    end
+    -- Each chain from its first entry, the chains by when they start; then
+    -- the entries of unknown balance, each after what is not later than it.
+    local heads, unknown = {}, {}
+    for index, entry in ipairs(list) do
+        if not entry.r then
+            unknown[#unknown + 1] = entry
+        elseif not previous[index] then
+            heads[#heads + 1] = index
+        end
+    end
+    local ordered = {}
+    for _, head in ipairs(heads) do
+        local index = head
+        while index do
+            ordered[#ordered + 1] = list[index]
+            index = after[index]
+        end
+    end
+    for _, entry in ipairs(unknown) do
+        local at = #ordered + 1
+        while at > 1 and ordered[at - 1].t > entry.t do
+            at = at - 1
+        end
+        table.insert(ordered, at, entry)
+    end
+    return InOrder(ordered)
+end
+
+-- Entries by log, each in its order.
+local function Split(entries)
+    local streams = {}
+    for _, entry in ipairs(entries) do
+        local key = Stream(entry)
+        streams[key] = streams[key] or {}
+        table.insert(streams[key], entry)
+    end
+    return streams
+end
+
+-- All logs' entries together, oldest first; at the same time, each log's in
+-- its order.
+local function Join(streams)
+    local items = {}
+    for key, list in pairs(streams) do
+        for position, entry in ipairs(list) do
+            items[#items + 1] = { entry = entry, key = tostring(key), position = position }
+        end
+    end
+    table.sort(items, function(a, b)
+        if a.entry.t ~= b.entry.t then
+            return a.entry.t < b.entry.t
+        elseif a.key ~= b.key then
+            return a.key < b.key
+        end
+        return a.position < b.position
+    end)
+    for index, item in ipairs(items) do
+        items[index] = item.entry
+    end
+    return items
+end
+
+-- base and more: vault entries, oldest first; more, a later read or a later
+-- member's copy (careful: one merged by an earlier version). Returns them
+-- merged, oldest first, each log on its own.
+function Log.MergeVault(base, more, now, careful)
+    local streams = Split(base)
+    for key, list in pairs(Split(more)) do
+        streams[key] = MergeStream(streams[key] or {}, list, now, careful)
+    end
+    if streams.money then
+        streams.money = ChainOrder(streams.money)
+    end
+    return Join(streams)
+end
+
+-- A copy merged before Log.FORMAT, with the money left after the entries
+-- before a tab's purchase as it was: reads then took the purchase for
+-- money out of the vault, so what they worked out before it came out the
+-- tab's price too high. Those entries are told by their chain, from the
+-- purchase back: every one within a day of it whose money left is the
+-- money before one of the chain as worked out then, wherever the copy
+-- holds them (its order may be off); they get the price back, once. The
+-- purchases: the guild's (a copy may have kept entries from before one,
+-- and lost the purchase to its limit), else the copy's own. The entries
+-- are copied, not changed.
+function Log.RefundTabs(entries, purchases)
+    local list, refunded = {}, {}
+    for index, entry in ipairs(entries) do
+        list[index] = entry
+    end
+    if not purchases then
+        purchases = {}
+        for _, entry in ipairs(entries) do
+            if entry.y == BUY_TAB and entry.m and entry.r then
+                purchases[#purchases + 1] = entry
+            end
+        end
+    end
+    for _, purchase in ipairs(purchases) do
+        local values, chain, grown = { [purchase.r + purchase.m] = true }, {}, true
+        while grown do
+            grown = false
+            for j, entry in ipairs(list) do
+                if entry.y ~= BUY_TAB and not chain[j] and not refunded[j] and entry.m and entry.r and values[entry.r]
+                        and math.abs(purchase.t - entry.t) <= DAY then
+                    chain[j], grown = true, true
+                    values[entry.r - Log.VaultDelta(entry)] = true
+                end
+            end
+        end
+        -- Once each: an entry given the price back may now have money left
+        -- alike another's as worked out then.
+        for j in pairs(chain) do
+            local copy = {}
+            for field, value in pairs(list[j]) do
+                copy[field] = value
+            end
+            copy.r = math.max(copy.r - purchase.m, 0)
+            list[j], refunded[j] = copy, true
+        end
+    end
+    return list
+end
+
+-- A copy merged before Log.FORMAT, without the entries it holds twice or
+-- more: of money entries alike with the same money left after them and
+-- close in time, one (the vault's money tells them apart; so a renamed
+-- character's too); of other entries alike and close in time, one, unless
+-- they have the same time (one read gives all entries of an hour the same
+-- time: those are as many entries; two reads, as many copies of one).
+function Log.CleanCopy(entries, now, purchases)
+    entries = Log.RefundTabs(entries, purchases)
+    local kept, byKey = {}, {}
+    for _, entry in ipairs(entries) do
+        local byMoney = entry.m ~= nil and entry.r ~= nil
+        local key = byMoney and ("$" .. entry.y .. "|" .. entry.m .. "|" .. entry.r) or VaultKey(entry)
+        local twin = false
+        for _, other in ipairs(byKey[key] or {}) do
+            if Close(other, entry, now) and (byMoney or other.t ~= entry.t) then
+                twin = true
+                break
+            end
+        end
+        if not twin then
+            kept[#kept + 1] = entry
+            byKey[key] = byKey[key] or {}
+            table.insert(byKey[key], entry)
+        end
+    end
+    return kept
+end
+
+-- The last merge of the members' copies, while they stay the same.
+local lastMerge = {}
+
+-- Every member's copy, merged: the vault's entries, oldest first, and the
+-- names of its tabs as last read. The copies from the earliest read first;
+-- those merged by an earlier version (no lf) cleaned first.
+function Log.VaultEntries(guild)
+    local copies = {}
+    for guid, record in pairs(guild and guild.members or {}) do
+        if record.gl and Data.IsShareable(record) and ns.Roster.IsKnownGUID(guid) then
+            copies[#copies + 1] = { guid = guid, gl = record.gl, legacy = (record.lf or 0) < Log.FORMAT }
+        end
+    end
+    table.sort(copies, function(a, b)
+        if a.gl.t ~= b.gl.t then
+            return a.gl.t < b.gl.t
+        end
+        return a.guid < b.guid
+    end)
+    local signature = {}
+    for index, copy in ipairs(copies) do
+        signature[index] = ("%s:%d:%d:%s"):format(tostring(copy.gl), #copy.gl.e, copy.gl.t, copy.legacy and "old" or "")
+    end
+    signature = table.concat(signature, ",")
+    if lastMerge.signature ~= signature then
+        local now, entries, purchases = ns.Now(), {}, {}
+        for _, copy in ipairs(copies) do
+            for _, entry in ipairs(copy.legacy and copy.gl.e or {}) do
+                if entry.y == BUY_TAB and entry.m and entry.r then
+                    purchases[#purchases + 1] = entry
+                end
+            end
+        end
+        for _, copy in ipairs(copies) do
+            local list = copy.legacy and Log.CleanCopy(copy.gl.e, now, purchases) or copy.gl.e
+            entries = Log.MergeVault(entries, list, now, copy.legacy)
+        end
+        lastMerge = { signature = signature, entries = entries, names = copies[#copies] and copies[#copies].gl.tn or {} }
+    end
+    return lastMerge.entries, lastMerge.names
 end
 
 local vaultTypes = Pack.VAULT_TYPES
@@ -275,9 +643,6 @@ function Log.QueryVault()
     ns.Try(QueryGuildBankLog, MoneyTab())
 end
 
--- The money entries that put money into the vault; the others take it out.
-local VAULT_IN = { [vaultTypes.deposit] = true, [vaultTypes.depositSummary] = true, [vaultTypes.refundRename] = true }
-
 function Log.IsVaultIn(y)
     return VAULT_IN[y] == true
 end
@@ -293,7 +658,7 @@ local function Balances(entries, money)
     for index = #entries, 1, -1 do
         local entry = entries[index]
         after[index] = balance
-        balance = balance + (VAULT_IN[entry.y] and -entry.m or entry.m)
+        balance = balance - Log.VaultDelta(entry)
         if balance < 0 then
             return
         end
@@ -379,15 +744,16 @@ function Log.ReadVault()
         return
     end
     local known = Log.VaultEntries(Data.CurrentGuild(false))
-    local merged = Log.MergeVault(known, entries, now, true)
+    local merged = Log.MergeVault(known, entries, now)
     while #merged > LIMITS.guildLog do
         table.remove(merged, 1)
     end
     local old = record.gl
-    if old and ns.Same(old.e, merged) and ns.Same(old.tn, names) then
+    if old and ns.Same(old.e, merged) and ns.Same(old.tn, names) and record.lf == Log.FORMAT then
         return
     end
     record.gl = { t = now, tn = names, e = merged }
+    record.lf = Log.FORMAT
     Log.Trim(record)
     Data.TouchOwn(record)
     ns.Debug("guild vault log: %d entries read, %d kept", #entries, #record.gl.e)

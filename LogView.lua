@@ -217,13 +217,13 @@ function LogView.Balance(line)
     if not entry.m or not entry.r then
         return nil
     end
-    local into
+    local delta
     if line.source == "bank" then
-        into = entry.a == ns.Log.IN
+        delta = entry.a == ns.Log.IN and entry.m or -entry.m
     else
-        into = ns.Log.IsVaultIn(entry.y)
+        delta = ns.Log.VaultDelta(entry)
     end
-    return math.max(entry.r + (into and -entry.m or entry.m), 0), entry.r
+    return math.max(entry.r - delta, 0), entry.r
 end
 
 -- When it happened, as a date and time in the client's way. The vault's

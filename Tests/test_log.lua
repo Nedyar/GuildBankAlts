@@ -272,12 +272,212 @@ H.check(#merged == 1 and merged[1].r == 800 and known.r == nil, "the money left,
 -- one older than the oldest it gave is new, though close in time.
 local older = V(2 * HOUR, 2, "A", 5)
 local window = { V(2 * HOUR - 60, 1, "B", 1), V(HOUR + 1200, 2, "A", 5) }
-merged = Log.MergeVault({ older, V(2 * HOUR - 60, 1, "B", 1) }, window, base, true)
-H.eq(#merged, 3, "a fresh read: what is older than what the game gave is not taken for a new entry")
 merged = Log.MergeVault({ older, V(2 * HOUR - 60, 1, "B", 1) }, window, base)
-H.eq(#merged, 2, "(merging what members keep, it would be)")
-merged = Log.MergeVault({ V(2 * HOUR - 60, 1, "B", 1), V(HOUR + 1000, 2, "A", 5) }, window, base, true)
+H.eq(#merged, 3, "a fresh read: what is older than what the game gave is not taken for a new entry")
+merged = Log.MergeVault({ V(2 * HOUR - 60, 1, "B", 1), V(HOUR + 1000, 2, "A", 5) }, window, base)
 H.eq(#merged, 2, "the same entries read again are still the same")
+-- The money log in the order its balances tell, whatever the times reads
+-- gave (they disagree by up to an hour).
+local function M(r, t)
+    local entry = V(t, 1, "A", 1)
+    entry.r = r
+    return entry
+end
+merged = Log.MergeVault({}, { M(3, HOUR - 600), M(1, HOUR - 610), M(2, HOUR - 500), M(5, HOUR - 550), M(4, HOUR - 605) }, base)
+local balances = {}
+for index, entry in ipairs(merged) do
+    balances[index] = entry.r
+end
+H.eq(table.concat(balances, ","), "1,2,3,4,5", "money entries in the order their balances tell")
+local ordered = true
+for index = 2, #merged do
+    ordered = ordered and merged[index].t >= merged[index - 1].t
+end
+H.check(ordered, "with times that do not go back")
+-- The vault's money back to what it was: each entry after the latest one
+-- before it that left what it had.
+local function Money(y, m, r, t)
+    local entry = V(t, y, "A", m)
+    entry.r = r
+    return entry
+end
+merged = Log.MergeVault({}, { Money(2, 5000, 10000, 20 * HOUR), Money(1, 30, 10030, 3 * HOUR), Money(2, 30, 10000, 2 * HOUR) }, base)
+H.check(merged[1].m == 5000 and merged[2].m == 30 and merged[2].y == 1 and merged[3].y == 2 and merged[3].m == 30,
+    "money going back to what it was: still in order")
+
+H.section("Log: many alike entries, and a renamed character")
+local spam = H.NewWorld({ seed = 61, senderFormat = "short", strictWhispers = true })
+local first = spam:NewClient("First Reader", { rank = "Miembro", rankIndex = 3 })
+local later = spam:NewClient("Later Reader", { rank = "Miembro", rankIndex = 3 })
+spam:Login(first)
+spam:Login(later)
+spam:RunFor(60)
+spam:VaultTab("Main")
+local function Visit(world2, client, money)
+    world2:OpenGuildBank(client, money)
+    world2:RunFor(10)
+    world2:CloseGuildBank(client)
+    world2:RunFor(150)
+end
+local function MoneyEntries(client)
+    local list = {}
+    for _, entry in ipairs(client.ns.Log.VaultEntries(client.ns.Data.CurrentGuild(false))) do
+        if entry.m then
+            list[#list + 1] = entry
+        end
+    end
+    return list
+end
+-- Deposits of 1 copper, more between two reads than the game keeps.
+for _ = 1, 10 do
+    spam:VaultMoney("deposit", "Penny Giver", 1)
+end
+Visit(spam, first, 10)
+for _ = 1, 20 do
+    spam:VaultMoney("deposit", "Penny Giver", 1)
+end
+spam.base = spam.base + 1800
+Visit(spam, later, 30)
+local pennies = MoneyEntries(first)
+H.eq(#pennies, 30, "30 deposits alike, read 10 then the last 25: each once")
+local chained = true
+for index, entry in ipairs(pennies) do
+    chained = chained and entry.r == index
+end
+H.check(chained, "in order, each with the money left after it")
+-- The character renamed: the game shows its new name in the whole log.
+for _, entry in ipairs(spam.vault.money) do
+    entry.name = "Penny Saver"
+end
+spam:VaultMoney("deposit", "Penny Saver", 1)
+spam:VaultMoney("deposit", "Penny Saver", 1)
+spam.base = spam.base + 1800
+Visit(spam, first, 32)
+pennies = MoneyEntries(later)
+H.eq(#pennies, 32, "a renamed character's entries are not told again")
+H.eq(Count(pennies, function(e) return e.w == "Penny Saver" end), 25, "those read again under the new name")
+-- Items alike: several in one read are as many entries; read again, the same.
+spam:VaultItem(1, "deposit", "Cloth Giver", CLOTH, 20)
+spam:VaultItem(1, "deposit", "Cloth Giver", CLOTH, 20)
+spam:VaultItem(1, "deposit", "Cloth Giver", CLOTH, 20)
+Visit(spam, first, 32)
+local function ClothEntries(client)
+    return Count(client.ns.Log.VaultEntries(client.ns.Data.CurrentGuild(false)), function(e) return e.i == CLOTH end)
+end
+H.eq(ClothEntries(later), 3, "three stacks alike, put in at once: three entries")
+spam.base = spam.base + 1800
+spam:VaultItem(1, "deposit", "Cloth Giver", CLOTH, 20)
+Visit(spam, later, 32)
+H.eq(ClothEntries(first), 4, "one more later: four, not seven")
+-- A tab bought with the vault's money: its price leaves with the withdrawal
+-- for it; the purchase itself takes nothing more out.
+spam:VaultMoney("deposit", "Guild Master", 1000000)
+spam:VaultMoney("withdrawForTab", "Guild Master", 1000000)
+spam:VaultMoney("buyTab", "Guild Master", 1000000)
+spam.base = spam.base + 1800
+Visit(spam, later, 32)
+local types2 = later.ns.Pack.VAULT_TYPES
+local function Last(client, y)
+    local found
+    for _, entry in ipairs(client.ns.Log.VaultEntries(client.ns.Data.CurrentGuild(false))) do
+        if entry.y == y then
+            found = entry
+        end
+    end
+    return found
+end
+H.check(Last(first, types2.buyTab).r == 32 and Last(first, types2.withdrawForTab).r == 32
+    and Last(first, types2.deposit).r == 1000032, "a tab's purchase: the money left before it as it is")
+local purchaseLine = { source = "vault", entry = Last(first, types2.buyTab) }
+local before, after = first.ns.LogView.Balance(purchaseLine)
+H.check(before == 32 and after == 32, "its line: the same before and after")
+Errors(spam, "alike entries")
+
+H.section("Log: copies merged by an earlier version")
+-- Before 0.5.2, a read was merged entry by entry: its copy may hold entries
+-- twice (same money left; or alike, read at other times). Read, they go.
+local now2 = ns.Now()
+local function E(t, y, w, fields)
+    local entry = { t = now2 - t, y = y, w = w }
+    for field, value in pairs(fields) do
+        entry[field] = value
+    end
+    return entry
+end
+local copyA = {
+    E(5 * HOUR, 1, "Penny", { m = 1, r = 1 }),
+    E(5 * HOUR - 50, 1, "Penny", { m = 1, r = 1 }),
+    E(4 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(4 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(3 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(3 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+}
+local copyB = {
+    E(5 * HOUR - 1800, 1, "Penny Saver", { m = 1, r = 1 }),
+    E(4 * HOUR - 1800, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(4 * HOUR - 1800, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(HOUR, 2, "Penny Saver", { m = 1, r = 0 }),
+}
+local function Guild(formatA, formatB)
+    return { members = {
+        [alice.guid] = { t = now2, n = "Alice Smith", lf = formatA, gl = { t = now2 - 2 * HOUR, tn = {}, e = copyA } },
+        [olga.guid] = { t = now2, n = "Olga Price", lf = formatB, gl = { t = now2 - 60, tn = {}, e = copyB } },
+    } }
+end
+entries = Log.VaultEntries(Guild(nil, nil))
+H.eq(Count(entries, function(e) return e.m == 1 and e.y == 1 end), 1, "a money entry twice in a copy, and in another under a new name: once")
+H.eq(Count(entries, function(e) return e.i == CLOTH end), 2, "two stacks put in at once (read twice, at other times): two")
+H.eq(#entries, 4, "and the entry the later copy adds")
+-- Two such copies with the same entries in other orders (each took their
+-- times from other reads): each once, though they meet by an entry at an
+-- end.
+entries = Log.VaultEntries({ members = {
+    [alice.guid] = { t = now2, n = "Alice Smith", gl = { t = now2 - 2 * HOUR, tn = {}, e = {
+        E(4 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+        E(4 * HOUR - 300, 1, "Ore Giver", { i = ORE, n = 5, b = 1 }),
+    } } },
+    [olga.guid] = { t = now2, n = "Olga Price", gl = { t = now2 - 60, tn = {}, e = {
+        E(4 * HOUR - 600, 1, "Ore Giver", { i = ORE, n = 5, b = 1 }),
+        E(4 * HOUR - 900, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    } } },
+} })
+H.eq(#entries, 2, "copies in other orders: each entry once")
+-- Before 0.5.2, reads took a tab's purchase for money out of the vault: the
+-- money left they worked out before it came out the tab's price too high.
+-- Such copies get it back, also one that lost the purchase to its limit.
+local PRICE = 1000000
+local types3 = ns.Pack.VAULT_TYPES
+local inflated = {
+    E(3 * HOUR, types3.deposit, "Penny", { m = 1, r = 800025 }),
+    E(2 * HOUR, types3.deposit, "Penny", { m = 1, r = 800025 + PRICE }),
+    E(2 * HOUR, types3.withdraw, "Master", { m = 800000, r = 25 + PRICE }),
+    E(2 * HOUR, types3.deposit, "Master", { m = PRICE, r = 25 + 2 * PRICE }),
+    E(2 * HOUR, types3.withdrawForTab, "Master", { m = PRICE, r = 25 + PRICE }),
+    E(2 * HOUR, types3.buyTab, "Master", { m = PRICE, r = 25 }),
+    -- The same purchase again, as such copies held it.
+    E(2 * HOUR, types3.withdraw, "Master", { m = 800000, r = 25 + PRICE }),
+    E(2 * HOUR, types3.deposit, "Master", { m = PRICE, r = 25 + 2 * PRICE }),
+    E(2 * HOUR, types3.withdrawForTab, "Master", { m = PRICE, r = 25 + PRICE }),
+    E(2 * HOUR, types3.buyTab, "Master", { m = PRICE, r = 25 }),
+}
+local orphan = { E(2 * HOUR - 600, types3.withdrawForTab, "Master", { m = PRICE, r = 25 + PRICE }) }
+entries = Log.VaultEntries({ members = {
+    [alice.guid] = { t = now2, n = "Alice Smith", gl = { t = now2 - HOUR, tn = {}, e = inflated } },
+    [olga.guid] = { t = now2, n = "Olga Price", gl = { t = now2 - 60, tn = {}, e = orphan } },
+} })
+local lefts = {}
+for index, entry in ipairs(entries) do
+    lefts[index] = entry.r
+end
+H.eq(table.concat(lefts, ","), "800025,25,1000025,25,25",
+    "a tab's purchase in a copy merged before: the money left before it given back, each entry once")
+-- A copy merged by this version is not cleaned: alike entries read at other
+-- times are as many entries.
+entries = Log.VaultEntries({ members = { [alice.guid] = { t = now2, n = "Alice Smith", lf = Log.FORMAT, gl = { t = now2 - 60, tn = {}, e = {
+    E(3 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+    E(2 * HOUR, 1, "Cloth Giver", { i = CLOTH, n = 20, b = 1 }),
+} } } } })
+H.eq(#entries, 2, "a copy merged by this version is taken as it is")
 
 H.section("Log: the Log subtab")
 local env = alice.env
@@ -604,6 +804,13 @@ local full = {
 local _, back = Pack.ReadRecord(Pack.Reader(Pack.RecordString(bank.guid, full)))
 H.check(ns.Same(back, full), "both logs, packed and read back")
 H.check(ns.Same(Data.CleanRecord(back, t), back), "and checked")
+-- How the vault's log copy was merged, after the guild's options and the
+-- guild vault, empty.
+full.lf = Log.FORMAT
+_, back = Pack.ReadRecord(Pack.Reader(Pack.RecordString(bank.guid, full)))
+H.check(back.lf == Log.FORMAT and back.cf == nil and back.gv == nil and ns.Same(Data.CleanRecord(back, t), back),
+    "how the vault's log was merged, packed and read back")
+full.lf = nil
 local function Bad(label, change)
     local copy = H.DeepCopy(full)
     change(copy)
